@@ -13,7 +13,8 @@ In the list:
 
 - The preview shows the screen of a session, or the git state of a project.
 - `ctrl-x` kills the selected session, except the current one.
-- `ctrl-n` creates a project with the typed name in the first source, after confirmation.
+- `enter` opens the selected line. If nothing matches, it does the same as `ctrl-t`.
+- `ctrl-t` creates a project with the typed name in the first source, after confirmation, even if other names match.
 - Git worktrees appear as `project/worktree`, each with its own session. They use the windows configured for their project.
 
 Two projects with the same folder name get separate sessions: `api` and `work_api`.

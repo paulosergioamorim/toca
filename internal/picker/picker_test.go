@@ -36,12 +36,12 @@ func TestParseChoice(t *testing.T) {
 		want      Choice
 		ok        bool
 	}{
-		{"session", "ap\n\n" + Format([]Entry{{SessionID: "$3", Name: "api", Dir: "/p/api"}}), Choice{SessionID: "$3"}, true},
-		{"project", "\n\n" + project, Choice{Dir: dir}, true},
-		{"new", "my app\nctrl-n\n", Choice{New: "my app"}, true},
-		{"new while something matches", "ap\nctrl-n\n" + project, Choice{New: "ap"}, true},
-		{"new without a name", " \nctrl-n\n" + project, Choice{}, false},
-		{"no match", "zzz\n\n", Choice{}, false},
+		{"session", "ap\n" + Format([]Entry{{SessionID: "$3", Name: "api", Dir: "/p/api"}}), Choice{SessionID: "$3"}, true},
+		{"project", "\n" + project, Choice{Dir: dir}, true},
+		{"no match", "my app\n", Choice{New: "my app"}, true},
+		{"new while something matches", "ap\nctrl-t\n" + project, Choice{New: "ap"}, true},
+		{"new while nothing matches", "ap\nctrl-t\n", Choice{New: "ap"}, true},
+		{"no match and no name", " \n", Choice{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

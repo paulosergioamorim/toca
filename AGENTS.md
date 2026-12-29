@@ -14,7 +14,7 @@
 - `internal/tmux`: every call to `tmux`.
 - `internal/project`: finds project directories and checks their marker files.
 - `internal/session`: matches a project to its session, or names a new one.
-- `internal/picker`: builds the list and runs `fzf`, which calls `toca` back with `--preview`, `--kill` and `--list`.
+- `internal/picker`: builds the list and runs `fzf`, which calls `toca` back with `--preview`, `--new`, `--kill` and `--list`.
 - `internal/preview`: text shown next to the selected entry.
 - `internal/git`: every call to `git`.
 - `internal/zoxide`: every call to `zoxide`.

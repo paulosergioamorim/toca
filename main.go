@@ -56,6 +56,9 @@ func run(args []string) error {
 		switch args[0] {
 		case "--preview":
 			return printPreview(args[1])
+		case "--new":
+			fmt.Print(picker.NewAction(args[1]))
+			return nil
 		case "--kill":
 			return kill(args[1])
 		}

@@ -20,8 +20,10 @@ import (
 var ErrCancelled = errors.New("cancelled")
 
 const (
-	newKey = "ctrl-n"
-	help   = "ctrl-n: new project  ctrl-x: kill session"
+	newKey = "ctrl-t"
+	// headerEnv gives fzf's child processes the header to restore after a message
+	headerEnv = "TOCA_HEADER"
+	help      = "enter: open  " + newKey + ": new project  ctrl-x: kill session"
 )
 
 // Entry is a line in the picker: an open session, or a project without one.
@@ -63,27 +65,30 @@ func Entries(sessions []tmux.Session, projects []project.Project, current string
 }
 
 // Pick asks the user to choose an entry with fzf, showing the warnings above
-// the list. fzf calls toca back with --preview, --kill and --list.
+// the list. fzf calls toca back with --preview, --new, --kill and --list.
 func Pick(entries []Entry, warnings []string) (Choice, error) {
 	self, err := selfCommand()
 	if err != nil {
 		return Choice{}, err
 	}
+	header := strings.Join(append(warnings, help), "\n")
 	// the hidden first field is the key; only the name is searched
 	cmd := exec.Command("fzf", "--no-multi", "--ansi", "--delimiter=\t",
 		"--with-nth=2..", "--nth=1", "--prompt=toca> ",
-		"--print-query", "--expect="+newKey,
-		"--header="+strings.Join(append(warnings, help), "\n"),
+		"--print-query",
+		"--header="+header,
 		"--preview="+self+" --preview {1}",
 		"--preview-window=right,50%,<90(down,50%)",
+		"--bind="+newKey+":transform:"+self+" --new {q}",
 		"--bind=ctrl-x:transform:"+self+" --kill {1}")
+	cmd.Env = append(os.Environ(), headerEnv+"="+header)
 	cmd.Stdin = strings.NewReader(Format(entries))
 	cmd.Stderr = os.Stderr // fzf draws its interface here
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		switch exit.ExitCode() {
-		case 1: // no match, but the query may name a new project
+		case 1: // no match, so the query names a new project
 			err = nil
 		case 130: // Esc or Ctrl-C
 			return Choice{}, ErrCancelled
@@ -95,17 +100,16 @@ func Pick(entries []Entry, warnings []string) (Choice, error) {
 	return parseChoice(string(out))
 }
 
-// parseChoice reads fzf's output: the query, the key pressed and the line.
+// parseChoice reads fzf's output: the query, newKey if it was pressed, and the
+// selected line. The query names a new project if newKey was pressed or if
+// nothing matched, which leaves out the line.
 func parseChoice(out string) (Choice, error) {
 	query, rest, _ := strings.Cut(out, "\n")
-	pressed, line, _ := strings.Cut(rest, "\n")
-	if pressed == newKey {
+	line, _, _ := strings.Cut(rest, "\n")
+	if line == newKey || line == "" {
 		if name := strings.TrimSpace(query); name != "" {
 			return Choice{New: name}, nil
 		}
-		return Choice{}, errors.New("type the name of the new project before pressing " + newKey)
-	}
-	if line == "" {
 		return Choice{}, ErrCancelled
 	}
 	key, _, _ := strings.Cut(line, "\t")
@@ -133,15 +137,27 @@ func (e Entry) key() string {
 	return strconv.Quote(e.Dir) // escapes tabs and newlines
 }
 
+// NewAction returns the fzf action for newKey: leave with the typed name or, if
+// there is none, ask for it and stay open.
+func NewAction(query string) string {
+	if strings.TrimSpace(query) == "" {
+		return MessageAction("type the name of the new project, then press " + newKey)
+	}
+	return "print(" + newKey + ")+accept"
+}
+
 // ReloadAction returns the fzf action that updates the list.
 func ReloadAction() (string, error) {
 	self, err := selfCommand()
 	return "reload:" + self + " --list", err
 }
 
-// MessageAction returns the fzf action that shows a message above the list.
+// MessageAction returns the fzf action that shows a message above the list for
+// two seconds, in place of the header.
 func MessageAction(message string) string {
-	return "change-header:" + printable(message)
+	// bg-cancel stops the timer of a previous message, which would hide this one
+	return "bg-cancel+bg-transform-header(sleep 2; printf '%s' \"$" + headerEnv + "\")" +
+		"+change-header:" + printable(message)
 }
 
 // selfCommand returns the path of this program, quoted for a shell.
