@@ -111,7 +111,10 @@ windows = []
 			for _, f := range tt.files {
 				write(t, filepath.Join(dir, f), "")
 			}
-			got, warning := c.WindowsFor(dir)
+			got, warning := c.WindowsFor(dir, "")
+			if worktree, _ := c.WindowsFor(home+"/worktree", dir); tt.dir == "special" && !slices.Equal(worktree, tt.want) {
+				t.Errorf("worktree: got %v, want %v", worktree, tt.want)
+			}
 			if !slices.Equal(got, tt.want) || (warning != "") != tt.warning {
 				t.Errorf("got %v, %q; want %v, warning %v", got, warning, tt.want, tt.warning)
 			}

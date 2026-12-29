@@ -14,9 +14,13 @@
 - `internal/tmux`: every call to `tmux`.
 - `internal/project`: finds project directories and checks their marker files.
 - `internal/session`: matches a project to its session, or names a new one.
-- `internal/picker`: builds the list and runs `fzf`.
+- `internal/picker`: builds the list and runs `fzf`, which calls `toca` back with `--preview`, `--kill` and `--list`.
+- `internal/preview`: text shown next to the selected entry.
+- `internal/git`: every call to `git`.
+- `internal/zoxide`: every call to `zoxide`.
+- `completion.zsh`: printed by `toca --zsh`; it calls `toca --projects`.
 
-`tmux` and `project` don't import other internal packages.
+`tmux`, `project`, `git` and `zoxide` don't import other internal packages.
 
 ## Checks
 
@@ -24,7 +28,7 @@ Run before committing: `gofmt -l .`, `go vet ./...` and `go test ./...`.
 
 ## Design
 
-- Standard library only, except `github.com/BurntSushi/toml` for the config; `tmux` and `fzf` are called as external programs.
+- Standard library only, except `github.com/BurntSushi/toml` for the config; `tmux`, `fzf`, `git` and `zoxide` are called as external programs. `zoxide` is optional and only used if enabled in the config.
 - Each session stores its project in the `@toca_dir` tmux option. tmux-resurrect doesn't restore it, so `session.Find` also matches sessions without it.
 - Target sessions by ID (`$1`), never by name: tmux matches names by prefix.
 - tmux expands formats in some arguments, and `#(...)` runs a command. Escape paths passed to them.

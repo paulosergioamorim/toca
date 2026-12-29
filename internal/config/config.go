@@ -22,6 +22,7 @@ import (
 type Config struct {
 	Sources  []string            `toml:"sources"`
 	Windows  []tmux.Window       `toml:"windows"`
+	Zoxide   bool                `toml:"zoxide"` // sort projects with zoxide
 	Language map[string]Language `toml:"language"`
 	Project  map[string]Project  `toml:"project"` // by directory
 }
@@ -109,9 +110,14 @@ func (c *Config) normalize() error {
 // WindowsFor returns the windows for a new session in dir: those of the
 // project, else those of its language, else the default ones. The warning is
 // not empty if the language is ambiguous.
-func (c *Config) WindowsFor(dir string) (windows []tmux.Window, warning string) {
-	if p, ok := c.Project[dir]; ok {
-		return p.Windows, ""
+//
+// If dir is a git worktree, mainDir is its main one, whose project windows
+// also apply. Otherwise it is empty.
+func (c *Config) WindowsFor(dir, mainDir string) (windows []tmux.Window, warning string) {
+	for _, d := range []string{dir, mainDir} {
+		if p, ok := c.Project[d]; ok {
+			return p.Windows, ""
+		}
 	}
 	var found []string
 	for _, name := range slices.Sorted(maps.Keys(c.Language)) {

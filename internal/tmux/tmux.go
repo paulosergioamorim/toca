@@ -34,6 +34,10 @@ type Window struct {
 // Inside reports whether the process runs in a tmux client.
 func Inside() bool { return os.Getenv("TMUX") != "" }
 
+// InPopup reports whether the process runs in a tmux popup, which unlike a
+// pane has no ID.
+func InPopup() bool { return Inside() && os.Getenv("TMUX_PANE") == "" }
+
 // run runs a tmux command and returns its output. Errors carry tmux's message.
 func run(args ...string) (string, error) {
 	var stderr bytes.Buffer
@@ -145,6 +149,34 @@ func windowArgs(w Window, dir string) []string {
 // a command.
 func escape(s string) string { return strings.ReplaceAll(s, "#", "##") }
 
+// Kill ends a session.
+func Kill(id string) error {
+	_, err := run("kill-session", "-t", id)
+	return err
+}
+
+// Windows returns the windows of a session, such as "1:editor*".
+func Windows(id string) ([]string, error) {
+	out, err := run("list-windows", "-t", id, "-F", "#{window_index}:#{window_name}#{window_flags}")
+	return strings.Split(out, "\n"), err
+}
+
+// Capture returns what the active pane of a session shows, with colors.
+func Capture(id string) (string, error) {
+	return run("capture-pane", "-p", "-e", "-t", id+":")
+}
+
+// ShowMessage shows a message in the status line.
+func ShowMessage(message string) error {
+	_, err := run(messageArgs(message)...)
+	return err
+}
+
+func messageArgs(message string) []string {
+	message = strings.ReplaceAll(strings.TrimSpace(message), "\n", " ")
+	return []string{"display-message", "-d", "5000", "-l", message}
+}
+
 // Tag records the project directory of a session.
 func Tag(id, dir string) error {
 	_, err := run("set-option", "-t", id+":", dirOption, dir)
@@ -164,7 +196,7 @@ func GoTo(id, message string) error {
 	}
 	args := []string{"tmux", action, "-t", id}
 	if message != "" {
-		args = append(args, ";", "display-message", "-d", "5000", "-l", message)
+		args = append(append(args, ";"), messageArgs(message)...)
 	}
 	return syscall.Exec(bin, args, os.Environ())
 }
