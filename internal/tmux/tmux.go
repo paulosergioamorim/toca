@@ -25,6 +25,12 @@ type Session struct {
 	LastAttached int64
 }
 
+// Window is a window to create in a new session.
+type Window struct {
+	Name string `toml:"name"` // empty lets tmux name it
+	Run  string `toml:"run"`  // command typed into the shell; may be empty
+}
+
 // Inside reports whether the process runs in a tmux client.
 func Inside() bool { return os.Getenv("TMUX") != "" }
 
@@ -83,12 +89,61 @@ func CurrentID() (string, error) {
 	return run("display-message", "-p", "#{session_id}")
 }
 
-// New creates a detached session and returns its ID.
-func New(name, dir string) (string, error) {
-	// tmux expands formats in -c, and #(...) would run a command
-	return run("new-session", "-d", "-P", "-F", "#{session_id}",
-		"-s", name, "-c", strings.ReplaceAll(dir, "#", "##"))
+// New creates a detached session and returns its ID. Without windows, the
+// session gets a single one with a shell.
+func New(name, dir string, windows []Window) (string, error) {
+	if len(windows) == 0 {
+		windows = []Window{{}}
+	}
+	args := []string{"new-session", "-d", "-P", "-F", "#{session_id} #{window_id}", "-s", name}
+	out, err := run(append(args, windowArgs(windows[0], dir)...)...)
+	if err != nil {
+		return "", err
+	}
+	id, windowID, _ := strings.Cut(out, " ")
+	if err := fill(id, windowID, dir, windows); err != nil {
+		// a half-built session would be resumed as if it were complete
+		run("kill-session", "-t", id)
+		return "", err
+	}
+	return id, nil
 }
+
+// fill runs the command of the first window and creates the other ones.
+func fill(id, windowID, dir string, windows []Window) error {
+	for i, w := range windows {
+		if i > 0 {
+			args := []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-t", id + ":"}
+			var err error
+			if windowID, err = run(append(args, windowArgs(w, dir)...)...); err != nil {
+				return err
+			}
+		}
+		if w.Run == "" {
+			continue
+		}
+		// typed into the shell, so the window outlives the command
+		if _, err := run("send-keys", "-t", windowID, "-l", "--", w.Run); err != nil {
+			return err
+		}
+		if _, err := run("send-keys", "-t", windowID, "Enter"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func windowArgs(w Window, dir string) []string {
+	args := []string{"-c", escape(dir)}
+	if w.Name != "" {
+		args = append(args, "-n", escape(w.Name))
+	}
+	return args
+}
+
+// escape protects text from tmux's format expansion, where #(...) would run
+// a command.
+func escape(s string) string { return strings.ReplaceAll(s, "#", "##") }
 
 // Tag records the project directory of a session.
 func Tag(id, dir string) error {
@@ -96,8 +151,9 @@ func Tag(id, dir string) error {
 	return err
 }
 
-// GoTo replaces the current process with tmux, showing the given session.
-func GoTo(id string) error {
+// GoTo replaces the current process with tmux, showing the given session and,
+// if not empty, a message in its status line.
+func GoTo(id, message string) error {
 	bin, err := exec.LookPath("tmux")
 	if err != nil {
 		return err
@@ -106,7 +162,11 @@ func GoTo(id string) error {
 	if Inside() {
 		action = "switch-client"
 	}
-	return syscall.Exec(bin, []string{"tmux", action, "-t", id}, os.Environ())
+	args := []string{"tmux", action, "-t", id}
+	if message != "" {
+		args = append(args, ";", "display-message", "-d", "5000", "-l", message)
+	}
+	return syscall.Exec(bin, args, os.Environ())
 }
 
 // SwitchBack shows the client's previous session.

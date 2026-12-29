@@ -11,15 +11,15 @@ import (
 )
 
 // Ensure returns the ID of the session that belongs to dir, creating
-// it if needed.
-func Ensure(dir string) (string, error) {
+// it with the given windows if needed. windows is only called in that case.
+func Ensure(dir string, windows func() []tmux.Window) (string, error) {
 	sessions, err := tmux.List()
 	if err != nil {
 		return "", err
 	}
 	found, name := Find(dir, sessions)
 	if found == nil {
-		id, err := tmux.New(name, dir)
+		id, err := tmux.New(name, dir, windows())
 		if err != nil {
 			return "", err
 		}

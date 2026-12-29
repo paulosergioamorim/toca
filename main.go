@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/paulosergioamorim/toca/internal/config"
 	"github.com/paulosergioamorim/toca/internal/picker"
 	"github.com/paulosergioamorim/toca/internal/project"
 	"github.com/paulosergioamorim/toca/internal/session"
@@ -14,9 +15,11 @@ import (
 )
 
 const usage = `usage:
-  toca         pick an open session or a project from ~/programs
+  toca         pick an open session or a project
   toca <dir>   open or resume the session of a directory
   toca -       go back to the previous session
+
+The config is read from ~/.config/toca/config.toml.
 `
 
 func main() {
@@ -46,45 +49,54 @@ func run(args []string) error {
 	case strings.HasPrefix(arg, "-"):
 		return fmt.Errorf("unknown option %s\n%s", arg, usage)
 	default:
-		return openDir(arg)
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		return openDir(arg, cfg)
 	}
 }
 
 func pickAndOpen() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
 	sessions, err := tmux.List()
 	if err != nil {
 		return err
 	}
-	projects, err := project.List()
-	if err != nil {
-		return err
-	}
+	projects, warnings := project.List(cfg.Sources)
 	current := ""
 	if tmux.Inside() {
 		if current, err = tmux.CurrentID(); err != nil {
 			return err
 		}
 	}
-	chosen, err := picker.Pick(picker.Entries(sessions, projects, current))
+	chosen, err := picker.Pick(picker.Entries(sessions, projects, current), warnings)
 	if err != nil {
 		return err
 	}
 	if chosen.SessionID != "" {
-		return tmux.GoTo(chosen.SessionID)
+		return tmux.GoTo(chosen.SessionID, "")
 	}
-	return openDir(chosen.Dir)
+	return openDir(chosen.Dir, cfg)
 }
 
-func openDir(arg string) error {
+func openDir(arg string, cfg *config.Config) error {
 	dir, err := project.Resolve(arg)
 	if err != nil {
 		return err
 	}
-	id, err := session.Ensure(dir)
+	var warning string
+	id, err := session.Ensure(dir, func() (windows []tmux.Window) {
+		windows, warning = cfg.WindowsFor(dir)
+		return windows
+	})
 	if err != nil {
 		return err
 	}
-	return tmux.GoTo(id)
+	return tmux.GoTo(id, warning)
 }
 
 // goBack returns to the client's previous session or, outside tmux, to the
@@ -100,5 +112,5 @@ func goBack() error {
 	if len(sessions) == 0 {
 		return errors.New("no open sessions")
 	}
-	return tmux.GoTo(sessions[0].ID)
+	return tmux.GoTo(sessions[0].ID, "")
 }

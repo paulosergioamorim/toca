@@ -10,8 +10,9 @@
 ## Structure
 
 - `main.go`: arguments and the flow between packages.
+- `internal/config`: reads `config.toml` and chooses the windows of a new session.
 - `internal/tmux`: every call to `tmux`.
-- `internal/project`: finds project directories.
+- `internal/project`: finds project directories and checks their marker files.
 - `internal/session`: matches a project to its session, or names a new one.
 - `internal/picker`: builds the list and runs `fzf`.
 
@@ -23,10 +24,12 @@ Run before committing: `gofmt -l .`, `go vet ./...` and `go test ./...`.
 
 ## Design
 
-- Standard library only; `tmux` and `fzf` are called as external programs.
+- Standard library only, except `github.com/BurntSushi/toml` for the config; `tmux` and `fzf` are called as external programs.
 - Each session stores its project in the `@toca_dir` tmux option. tmux-resurrect doesn't restore it, so `session.Find` also matches sessions without it.
 - Target sessions by ID (`$1`), never by name: tmux matches names by prefix.
 - tmux expands formats in some arguments, and `#(...)` runs a command. Escape paths passed to them.
+- Windows are only set up when a session is created. Resuming never changes them.
+- Never read config from inside a project: opening a cloned repository could run its commands.
 - Session saving belongs to tmux-resurrect and tmux-continuum. Don't reimplement it.
 
 ## Tests

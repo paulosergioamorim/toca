@@ -50,14 +50,18 @@ func Entries(sessions []tmux.Session, projects []string, current string) []Entry
 	return entries
 }
 
-// Pick asks the user to choose an entry with fzf.
-func Pick(entries []Entry) (Entry, error) {
+// Pick asks the user to choose an entry with fzf, showing the warnings above
+// the list.
+func Pick(entries []Entry, warnings []string) (Entry, error) {
 	if len(entries) == 0 {
-		return Entry{}, errors.New("no sessions or projects found")
+		return Entry{}, errors.New(strings.Join(append([]string{"no sessions or projects found"}, warnings...), "\n"))
 	}
 	// the hidden first field is the index; only the name is searched
 	cmd := exec.Command("fzf", "--no-multi", "--ansi", "--delimiter=\t",
 		"--with-nth=2..", "--nth=1", "--prompt=toca> ")
+	if len(warnings) > 0 {
+		cmd.Args = append(cmd.Args, "--header="+strings.Join(warnings, "\n"))
+	}
 	cmd.Stdin = strings.NewReader(formatEntries(entries))
 	cmd.Stderr = os.Stderr // fzf draws its interface here
 	out, err := cmd.Output()
