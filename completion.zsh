@@ -1,7 +1,7 @@
 # zsh completion for toca: projects by name, from any directory, and directories
 _toca() {
     setopt localoptions extendedglob
-    (( CURRENT == 2 )) || return 1
+    [[ $CURRENT == 2 || $CURRENT == 3 && $words[2] == (-d|--check) ]] || return 1
     if [[ $PREFIX != (*/*|\~*) ]]; then
         local name dir
         local -a labels dirs

@@ -18,6 +18,7 @@
 - `internal/preview`: text shown next to the selected entry.
 - `internal/git`: every call to `git`.
 - `internal/zoxide`: every call to `zoxide`.
+- `skills/toca/SKILL.md`: teaches AI agents to configure and use `toca`. Update it when the config or the commands it mentions change.
 - `completion.zsh`: printed by `toca --zsh`; it calls `toca --projects`.
 
 `tmux`, `project`, `git` and `zoxide` don't import other internal packages.

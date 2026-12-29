@@ -20,6 +20,7 @@ import (
 
 // Config is the content of config.toml.
 type Config struct {
+	File     string              `toml:"-"` // where it was read from; empty for the defaults
 	Sources  []string            `toml:"sources"`
 	Windows  []tmux.Window       `toml:"windows"`
 	Zoxide   bool                `toml:"zoxide"` // sort projects with zoxide
@@ -46,9 +47,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	file := filepath.Join(base, "toca", "config.toml")
-	var c Config
+	c := Config{File: file}
 	meta, err := toml.DecodeFile(file, &c)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
+		c.File = ""
+	} else if err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
@@ -107,16 +110,22 @@ func (c *Config) normalize() error {
 	return nil
 }
 
+// Selection is the list of windows chosen for a project.
+type Selection struct {
+	Windows []tmux.Window
+	Origin  string // the part of the config they come from
+	Warning string // not empty if the language is ambiguous
+}
+
 // WindowsFor returns the windows for a new session in dir: those of the
-// project, else those of its language, else the default ones. The warning is
-// not empty if the language is ambiguous.
+// project, else those of its language, else the default ones.
 //
 // If dir is a git worktree, mainDir is its main one, whose project windows
 // also apply. Otherwise it is empty.
-func (c *Config) WindowsFor(dir, mainDir string) (windows []tmux.Window, warning string) {
+func (c *Config) WindowsFor(dir, mainDir string) Selection {
 	for _, d := range []string{dir, mainDir} {
 		if p, ok := c.Project[d]; ok {
-			return p.Windows, ""
+			return Selection{Windows: p.Windows, Origin: "project " + project.Shorten(d)}
 		}
 	}
 	var found []string
@@ -125,15 +134,15 @@ func (c *Config) WindowsFor(dir, mainDir string) (windows []tmux.Window, warning
 			found = append(found, name)
 		}
 	}
-	switch len(found) {
-	case 0:
-		return c.Windows, ""
-	case 1:
-		return c.Language[found[0]].Windows, ""
-	default:
-		return c.Windows, fmt.Sprintf("%s matches several languages (%s), using the default windows",
+	if len(found) == 1 {
+		return Selection{Windows: c.Language[found[0]].Windows, Origin: "language " + found[0]}
+	}
+	s := Selection{Windows: c.Windows, Origin: "default"}
+	if len(found) > 1 {
+		s.Warning = fmt.Sprintf("%s matches several languages (%s), using the default windows",
 			filepath.Base(dir), strings.Join(found, ", "))
 	}
+	return s
 }
 
 // expand returns a clean absolute path, replacing a leading ~.

@@ -3,11 +3,14 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	_ "embed"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/paulosergioamorim/toca/internal/config"
 	"github.com/paulosergioamorim/toca/internal/git"
@@ -20,11 +23,15 @@ import (
 )
 
 const usage = `usage:
-  toca         pick an open session or a project
-  toca <dir>   open or resume the session of a directory
-  toca <repo>  clone a repository and open it, e.g. github.com/user/repo
-  toca -       go back to the previous session
-  toca --zsh   print the zsh completion
+  toca                pick an open session or a project
+  toca <dir>          open or resume the session of a directory
+  toca <repo>         clone a repository and open it, e.g. github.com/user/repo
+  toca -              go back to the previous session
+  toca -d <dir|repo>  create the session without showing it, and print its ID
+  toca --check        validate the config
+  toca --check <dir>  show the windows of a new session in a directory
+  toca --projects     print the name and directory of each project
+  toca --zsh          print the zsh completion
 
 The config is read from ~/.config/toca/config.toml.
 `
@@ -52,8 +59,12 @@ func run(args []string) error {
 		return pickAndOpen()
 	}
 	if len(args) == 2 {
-		// called by fzf
 		switch args[0] {
+		case "-d":
+			return prepare(args[1])
+		case "--check":
+			return checkDir(args[1])
+		// called by fzf
 		case "--preview":
 			return printPreview(args[1])
 		case "--new":
@@ -75,7 +86,11 @@ func run(args []string) error {
 		return nil
 	case arg == "--list": // called by fzf
 		return printEntries()
-	case arg == "--projects": // called by the completion
+	case arg == "--check":
+		return check()
+	case arg == "-d":
+		return fmt.Errorf("-d needs a directory or repository\n%s", usage)
+	case arg == "--projects": // also called by the completion
 		return printProjects()
 	case arg == "-":
 		return goBack()
@@ -157,18 +172,33 @@ func printEntries() error {
 	return nil
 }
 
+// printProjects prints the name and directory of each project: in columns on a
+// terminal, else separated by a tab for scripts.
 func printProjects() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	projects, _ := listProjects(cfg)
-	for _, p := range projects {
-		if !strings.ContainsAny(p.Name+p.Dir, "\t\n") {
-			fmt.Printf("%s\t%s\n", p.Name, p.Dir)
+	projects = slices.DeleteFunc(projects, func(p project.Project) bool {
+		return strings.ContainsAny(p.Name+p.Dir, "\t\n")
+	})
+	width, separator := 0, "\t"
+	if isTerminal(os.Stdout) {
+		separator = "  "
+		for _, p := range projects {
+			width = max(width, utf8.RuneCountInString(p.Name))
 		}
 	}
+	for _, p := range projects {
+		fmt.Printf("%-*s%s%s\n", width, p.Name, separator, p.Dir)
+	}
 	return nil
+}
+
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 func printPreview(key string) error {
@@ -210,18 +240,110 @@ func kill(key string) error {
 	return err
 }
 
-// openArg opens a directory or, if there is none, clones a repository.
+// check validates the config and reports what it finds.
+func check() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.File == "" {
+		fmt.Println("no config file, using the defaults")
+	} else {
+		fmt.Printf("%s: ok\n", project.Shorten(cfg.File))
+	}
+	projects, warnings := listProjects(cfg)
+	for _, w := range warnings {
+		fmt.Println("warning:", w)
+	}
+	fmt.Println("projects found:", len(projects))
+	return nil
+}
+
+// checkDir shows the windows that a new session in a directory would have.
+func checkDir(arg string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	dir, err := project.Resolve(arg)
+	if err != nil {
+		return err
+	}
+	selected := cfg.WindowsFor(dir, git.MainWorktree(dir))
+	if selected.Warning != "" {
+		fmt.Println("warning:", selected.Warning)
+	}
+	fmt.Printf("windows from %s:\n", selected.Origin)
+	if len(selected.Windows) == 0 {
+		fmt.Println("  one with a shell")
+	}
+	for _, w := range selected.Windows {
+		fmt.Printf("  %s: %s\n", cmp.Or(w.Name, "(unnamed)"), cmp.Or(w.Run, "(shell)"))
+	}
+	return nil
+}
+
+// openArg opens a directory or repository.
 func openArg(arg string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
+	dir, err := locate(arg, cfg)
+	if err != nil {
+		return err
+	}
+	return openDir(dir, cfg)
+}
+
+// prepare creates the session of a directory or repository if needed and
+// prints its ID, without showing it.
+func prepare(arg string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	dir, err := locate(arg, cfg)
+	if err != nil {
+		return err
+	}
+	id, warning, err := ensure(dir, cfg)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, "warning:", warning)
+	}
+	fmt.Println(id)
+	return nil
+}
+
+// locate returns the directory that arg refers to, cloning it if it is a
+// repository address.
+func locate(arg string, cfg *config.Config) (string, error) {
 	if _, err := os.Stat(arg); err != nil {
 		if url, name, ok := git.ParseURL(arg); ok {
 			return clone(url, name, cfg)
 		}
 	}
-	return openDir(arg, cfg)
+	return project.Resolve(arg)
+}
+
+// clone clones a repository into the first source, unless it is already there,
+// and returns its directory.
+func clone(url, name string, cfg *config.Config) (string, error) {
+	dir, err := project.NewDir(cfg.Sources, name)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		if !git.IsCloneOf(dir, url) {
+			return "", fmt.Errorf("%s already exists and isn't a clone of %s", project.Shorten(dir), url)
+		}
+	} else if err := git.Clone(url, dir); err != nil {
+		return "", err
+	}
+	return project.Resolve(dir)
 }
 
 // create asks for confirmation and creates a project in the first source.
@@ -254,32 +376,13 @@ func confirm(question string) (bool, error) {
 	return answer == "y" || answer == "yes", in.Err()
 }
 
-// clone clones a repository into the first source, unless it is already there.
-func clone(url, name string, cfg *config.Config) error {
-	dir, err := project.NewDir(cfg.Sources, name)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Lstat(dir); err == nil {
-		if !git.IsCloneOf(dir, url) {
-			return fmt.Errorf("%s already exists and isn't a clone of %s", project.Shorten(dir), url)
-		}
-	} else if err := git.Clone(url, dir); err != nil {
-		return err
-	}
-	return openDir(dir, cfg)
-}
-
+// openDir shows the session of a directory, creating it if needed.
 func openDir(arg string, cfg *config.Config) error {
 	dir, err := project.Resolve(arg)
 	if err != nil {
 		return err
 	}
-	var warning string
-	id, err := session.Ensure(dir, func() (windows []tmux.Window) {
-		windows, warning = cfg.WindowsFor(dir, git.MainWorktree(dir))
-		return windows
-	})
+	id, warning, err := ensure(dir, cfg)
 	if err != nil {
 		return err
 	}
@@ -289,6 +392,16 @@ func openDir(arg string, cfg *config.Config) error {
 		}
 	}
 	return tmux.GoTo(id, warning)
+}
+
+// ensure returns the session of a directory, creating it if needed.
+func ensure(dir string, cfg *config.Config) (id, warning string, err error) {
+	id, err = session.Ensure(dir, func() []tmux.Window {
+		selected := cfg.WindowsFor(dir, git.MainWorktree(dir))
+		warning = selected.Warning
+		return selected.Windows
+	})
+	return id, warning, err
 }
 
 // goBack returns to the client's previous session or, outside tmux, to the
