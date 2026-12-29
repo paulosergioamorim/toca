@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`toca` opens or resumes a tmux session for a project. See `README.md` for usage.
+`toca` opens or resumes a tmux session for a project. See `README.md` for usage. Keep its translation, `README.pt-BR.md`, in sync.
 
 ## Commits
 
